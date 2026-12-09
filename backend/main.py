@@ -1,6 +1,9 @@
+
 import os
 import time
 import requests
+
+from pathlib import Path
 from typing import Dict, List, Optional, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -8,21 +11,45 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
-from alerts_store import list_alerts, add_alert, delete_alert
 
-load_dotenv()
+# ---------------- Environment ----------------
 
-app = FastAPI(title="EasyStonks API")
+BASE_DIR = Path(__file__).resolve().parent
 
-# ---------------- CORS (PRODUCTION READY) ----------------
-# Set this in Render:
-# ALLOWED_ORIGINS="https://alessandrazamora.github.io,http://localhost:5173"
+load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR.parent / ".env")
+
+
+# ---------------- Backend imports ----------------
+
+from backend.api.research import router as research_router
+from backend.api.market import router as market_router
+
+import backend.capabilities.strategy
+import backend.capabilities.market
+import backend.capabilities.news
+import backend.capabilities.whitepapers
+import backend.capabilities.sentiment
+
+# ---------------- Application ----------------
+
+app = FastAPI(
+    title="EasyStocks API",
+    version="2.0.0",
+)
+
+
+# ---------------- CORS ----------------
+
 ALLOWED_ORIGINS = os.getenv("ALLOWED_ORIGINS", "").strip()
 
 if ALLOWED_ORIGINS:
-    origins = [o.strip().rstrip("/") for o in ALLOWED_ORIGINS.split(",") if o.strip()]
+    origins = [
+        origin.strip().rstrip("/")
+        for origin in ALLOWED_ORIGINS.split(",")
+        if origin.strip()
+    ]
 else:
-    # Safe dev defaults
     origins = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -36,10 +63,31 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 # ---------------- CoinMarketCap ----------------
+
 BASE_URL = "https://pro-api.coinmarketcap.com"
-API_KEY = os.getenv("COINMARKETCAP_API_KEY")
+
+API_KEY = (
+    os.getenv("COINMARKETCAP_API_KEY")
+    or os.getenv("CMC_API_KEY")
+    or ""
+).strip()
+
 CURRENCY = os.getenv("CMC_CURRENCY", "USD")
+
+# ---------------- API Routers ----------------
+
+app.include_router(research_router)
+app.include_router(market_router)
+
+
+# ---------------- Startup diagnostics ----------------
+
+print("[EasyStocks] Configuration loaded")
+print("[EasyStocks] CoinMarketCap configured:", bool(API_KEY))
+print("[EasyStocks] LLM configured:", bool(os.getenv("LLM_API_KEY")))
+print("[EasyStocks] LLM model:", os.getenv("LLM_MODEL", "Not configured"))
 
 
 def cmc_headers():
@@ -192,166 +240,3 @@ def quotes_latest(symbols: str, convert: str = None):
         )
 
     return {"currency": currency, "data": out}
-
-
-# ---------------- ALERTS ----------------
-AlertType = Literal["pct24", "price"]
-AlertOp = Literal[">", "<"]
-
-
-class AlertCreate(BaseModel):
-    symbol: str = Field(..., min_length=1, max_length=15)
-    type: AlertType
-    op: AlertOp
-    value: float
-
-
-class AlertOut(AlertCreate):
-    id: str
-
-
-def _normalize_alert(a: dict) -> Optional[dict]:
-    """
-    Convert older saved alert formats into the current schema:
-    {symbol, type: 'pct24'|'price', op: '>'|'<', value: float, id}
-    """
-    if not a:
-        return None
-
-    symbol = (a.get("symbol") or "").upper().strip()
-    if not symbol:
-        return None
-
-    a_type = a.get("type")
-    op = a.get("op")
-    value = a.get("value")
-
-    if isinstance(a_type, str) and "_" in a_type and (op is None):
-        base, direction = a_type.rsplit("_", 1)
-        if base in ("pct24", "price") and direction in ("above", "below"):
-            a_type = base
-            op = ">" if direction == "above" else "<"
-
-    if a_type not in ("pct24", "price"):
-        return None
-    if op not in (">", "<"):
-        return None
-
-    try:
-        value = float(value)
-    except Exception:
-        return None
-
-    return {
-        "id": a.get("id"),
-        "symbol": symbol,
-        "type": a_type,
-        "op": op,
-        "value": value,
-    }
-
-
-def _evaluate_alert(alert: dict, quote: dict) -> Optional[dict]:
-    symbol = (alert.get("symbol") or "").upper().strip()
-    a_type = alert.get("type")
-    op = alert.get("op")
-    threshold = alert.get("value")
-
-    try:
-        threshold = float(threshold)
-    except Exception:
-        return None
-
-    price = quote.get("price")
-    pct24 = quote.get("percent_change_24h")
-
-    if a_type == "price":
-        current = price
-        label = "price"
-        unit = ""
-    elif a_type == "pct24":
-        current = pct24
-        label = "24h %"
-        unit = "%"
-    else:
-        return None
-
-    if current is None:
-        return None
-
-    try:
-        current = float(current)
-    except Exception:
-        return None
-
-    hit = (current > threshold) if op == ">" else (current < threshold)
-    if not hit:
-        return None
-
-    msg = f"{symbol} {label} is {current:.2f}{unit} {op} {threshold:.2f}{unit}"
-    return {
-        "time": time.strftime("%H:%M"),
-        "symbol": symbol,
-        "type": a_type,
-        "message": msg,
-        "current": current,
-        "op": op,
-        "value": threshold,
-        "id": alert.get("id"),
-    }
-
-
-@app.get("/api/alerts", response_model=List[AlertOut])
-def get_alerts():
-    return list_alerts()
-
-
-@app.post("/api/alerts", response_model=AlertOut)
-def create_alert(payload: AlertCreate):
-    alert = payload.model_dump()
-    alert["symbol"] = alert["symbol"].upper().strip()
-    return add_alert(alert)
-
-
-@app.delete("/api/alerts/{alert_id}")
-def remove_alert(alert_id: str):
-    ok = delete_alert(alert_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="Alert not found")
-    return {"ok": True}
-
-
-@app.get("/api/alerts/check")
-def check_alerts(convert: str = None):
-    currency = convert or CURRENCY
-    alerts = list_alerts()
-    if not alerts:
-        return {"triggered": [], "checked": 0}
-
-    symbols = sorted({a["symbol"].upper().strip() for a in alerts if a.get("symbol")})
-    quotes_map = _fetch_quotes(symbols, currency)
-
-    simplified = {}
-    for sym, q in quotes_map.items():
-        quote = q.get("quote", {}).get(currency, {})
-        simplified[sym] = {
-            "price": quote.get("price"),
-            "percent_change_24h": quote.get("percent_change_24h"),
-        }
-
-    triggered = []
-    for a in alerts:
-        na = _normalize_alert(a)
-        if not na:
-            continue
-
-        sym = na["symbol"]
-        q = simplified.get(sym)
-        if not q:
-            continue
-
-        t = _evaluate_alert(na, q)
-        if t:
-            triggered.append(t)
-
-    return {"triggered": triggered, "checked": len(alerts), "currency": currency}

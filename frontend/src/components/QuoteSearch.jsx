@@ -1,111 +1,133 @@
+
 import { useState } from "react";
 
-export default function QuoteSearch() {
+const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+
+export default function QuoteSearch({
+  onResearch,
+  onCreateAlert,
+}) {
   const [symbol, setSymbol] = useState("");
   const [result, setResult] = useState(null);
-  const [err, setErr] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [searched, setSearched] = useState(false);
 
-  const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+  async function search(event) {
+    event.preventDefault();
 
-  async function handleSearch(e) {
-    e.preventDefault();
-    setErr("");
+    if (!symbol.trim()) return;
+
+    setLoading(true);
+    setError("");
     setResult(null);
-
-    if (!symbol) return;
+    setSearched(true);
 
     try {
-      const res = await fetch(`${API}/api/quotes?symbols=${symbol}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.detail || "Request failed");
+      const response = await fetch(
+        `${API}/api/quotes?symbols=${encodeURIComponent(
+          symbol.trim().toUpperCase()
+        )}`
+      );
+
+      const json = await response.json();
+
+      if (!response.ok) {
+        throw new Error(json.detail || "Quote lookup failed");
+      }
 
       setResult(json.data?.[0] ?? null);
-    } catch (e) {
-      setErr(e.message);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setLoading(false);
     }
   }
 
   return (
-    <div className="es-card">
-      <div style={{ fontWeight: 900, marginBottom: 10 }}>
-        Quote Lookup
-      </div>
+    <section className="es-quote-search">
+      <h3>Look up another asset</h3>
 
-      <form onSubmit={handleSearch} className="es-form-row">
+      <p className="es-muted">
+        Search by symbol, including assets outside the loaded rankings.
+      </p>
+
+      <form className="es-inline-form" onSubmit={search}>
         <input
-          value={symbol}
-          onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-          placeholder="BTC"
           className="es-input"
+          aria-label="Asset symbol"
+          value={symbol}
+          placeholder="e.g. TAO"
+          onChange={(event) =>
+            setSymbol(event.target.value.toUpperCase())
+          }
         />
 
-        <button type="submit" className="es-btn">
-          Search
+        <button
+          className="es-btn"
+          disabled={loading || !symbol.trim()}
+          type="submit"
+        >
+          {loading ? "Searching…" : "Search"}
         </button>
       </form>
 
-      {err && (
-        <div
-          style={{
-            marginTop: 12,
-            padding: 10,
-            borderRadius: 12,
-            border: "1px solid rgba(239,68,68,0.35)",
-            background: "rgba(239,68,68,0.10)",
-            color: "var(--red)",
-          }}
-        >
-          {err}
-        </div>
+      {error && <div className="es-error">{error}</div>}
+
+      {searched && !result && !loading && !error && (
+        <p className="es-muted">No matching quote found.</p>
       )}
 
       {result && (
-        <div
-          style={{
-            marginTop: 16,
-            padding: 14,
-            borderRadius: 14,
-            border: "1px solid var(--border)",
-            background: "rgba(255,255,255,0.03)",
-            display: "grid",
-            gap: 6,
-          }}
-        >
-          <div style={{ fontWeight: 900, fontSize: 16 }}>
-            {result.name} ({result.symbol})
+        <div className="es-quote-result">
+          <div>
+            <strong>{result.name}</strong>
+            <span className="es-muted"> {result.symbol}</span>
+
+            <h3>
+              {result.price == null
+                ? "—"
+                : new Intl.NumberFormat("en-US", {
+                    style: "currency",
+                    currency: result.currency || "USD",
+                    maximumFractionDigits: 8,
+                  }).format(result.price)}
+            </h3>
+
+            {result.percent_change_24h != null && (
+              <span
+                className={
+                  Number(result.percent_change_24h) >= 0
+                    ? "es-positive"
+                    : "es-negative"
+                }
+              >
+                {Number(result.percent_change_24h).toFixed(2)}% · 24h
+              </span>
+            )}
           </div>
 
-          <div>
-            Price:{" "}
-            <span style={{ fontWeight: 800 }}>
-              {new Intl.NumberFormat(undefined, {
-                style: "currency",
-                currency: result.currency || "USD",
-              }).format(result.price)}
-            </span>
-          </div>
-
-          <div>
-            24h:{" "}
-            <span
-              className={`es-pill ${
-                result.percent_change_24h >= 0 ? "green" : "red"
-              }`}
+          <div className="es-header-actions">
+            <button
+              className="es-btn"
+              onClick={() => onCreateAlert?.(result.symbol)}
             >
-              {result.percent_change_24h?.toFixed(2)}%
-            </span>
-          </div>
+              Create alert
+            </button>
 
-          <div>
-            Market Cap:{" "}
-            {new Intl.NumberFormat(undefined, {
-              style: "currency",
-              currency: result.currency || "USD",
-              maximumFractionDigits: 0,
-            }).format(result.market_cap)}
+            <button
+              className="es-btn es-btn-primary"
+              onClick={() =>
+                onResearch?.(
+                  `Research ${result.name} (${result.symbol}).`
+                )
+              }
+            >
+              Ask Agent
+            </button>
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -1,314 +1,350 @@
-import { useEffect, useMemo, useState } from "react";
+
+import { useEffect, useState } from "react";
+
+const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+
+const METRICS = [
+  { id: "price", label: "Price", unit: "USD", enabled: true },
+  { id: "pct24", label: "24h change", unit: "%", enabled: true },
+  { id: "pct1h", label: "1h change", unit: "%", enabled: false },
+  { id: "pct7d", label: "7d change", unit: "%", enabled: false },
+  { id: "pct30d", label: "30d change", unit: "%", enabled: false },
+  { id: "market_cap", label: "Market cap", unit: "USD", enabled: false },
+  { id: "volume_24h", label: "24h volume", unit: "USD", enabled: false },
+  { id: "rank", label: "Market rank", unit: "", enabled: false },
+  { id: "supply", label: "Circulating supply", unit: "", enabled: false },
+  { id: "fdv", label: "Fully diluted valuation", unit: "USD", enabled: false },
+];
 
 const DEFAULT = {
-  symbol: "BTC",
-  type: "pct24", // pct24 | price
+  symbol: "",
+  type: "price",
   op: ">",
-  value: 5,
+  value: "",
 };
 
-function typeLabel(t) {
-  return t === "pct24" ? "24h %" : "Price";
+function metricLabel(type) {
+  return METRICS.find((metric) => metric.id === type)?.label || type;
 }
 
-function opLabel(op) {
-  return op === ">" ? "Above" : "Below";
+function formatThreshold(rule) {
+  const metric = METRICS.find((item) => item.id === rule.type);
+
+  if (metric?.unit === "USD") {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: 8,
+    }).format(rule.value);
+  }
+
+  return `${rule.value}${metric?.unit || ""}`;
 }
 
-function pillClassForRule(r) {
-  // color hint: up = green, down = red
-  return r.op === ">" ? "green" : "red";
-}
-
-function formatThreshold(r) {
-  const v = Number(r.value);
-  if (!Number.isFinite(v)) return String(r.value ?? "—");
-  if (r.type === "pct24") return `${v.toFixed(2)}%`;
-  // price
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 2,
-  }).format(v);
-}
-
-export default function AlertManager() {
-  const API = import.meta.env.VITE_API_URL;
-
+export default function AlertManager({
+  initialSymbol = "",
+  triggered = [],
+  onCheck,
+  checkError,
+}) {
   const [rules, setRules] = useState([]);
-  const [triggered, setTriggered] = useState([]);
   const [form, setForm] = useState(DEFAULT);
-  const [err, setErr] = useState("");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  const formValid = useMemo(() => {
-    const sym = (form.symbol || "").trim();
-    return sym.length > 0 && Number.isFinite(Number(form.value));
-  }, [form]);
-
-  async function loadRules() {
-    const res = await fetch(`${API}/api/alerts`);
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.detail || "Failed to load alerts");
-    setRules(json);
-  }
-
-  async function loadTriggered() {
-    const res = await fetch(`${API}/api/alerts/check`);
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.detail || "Failed to check alerts");
-    setTriggered(json.triggered || []);
-  }
+  useEffect(() => {
+    if (initialSymbol) {
+      setForm((previous) => ({
+        ...previous,
+        symbol: initialSymbol,
+      }));
+    }
+  }, [initialSymbol]);
 
   useEffect(() => {
     let alive = true;
 
-    (async () => {
+    async function load() {
       try {
-        setErr("");
-        await loadRules();
-        await loadTriggered();
-      } catch (e) {
-        if (!alive) return;
-        setErr(e.message);
-      }
-    })();
+        const response = await fetch(`${API}/api/alerts`);
+        const json = await response.json();
 
-    const t = setInterval(() => {
-      loadTriggered().catch(() => {});
-    }, 60_000);
+        if (!response.ok) {
+          throw new Error(json.detail || "Could not load alerts");
+        }
+
+        if (alive) setRules(json);
+      } catch (error) {
+        if (alive) setError(error.message);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+
+    load();
 
     return () => {
       alive = false;
-      clearInterval(t);
     };
-  }, [API]);
+  }, []);
 
-  async function onCreate(e) {
-    e.preventDefault();
-    if (!formValid) return;
+  const metric = METRICS.find((item) => item.id === form.type);
+
+  const valid =
+    form.symbol.trim().length > 0 &&
+    String(form.value).trim() !== "" &&
+    Number.isFinite(Number(form.value)) &&
+    metric?.enabled &&
+    (form.type !== "price" || Number(form.value) >= 0);
+
+  function update(key, value) {
+    setForm((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
+  }
+
+  async function create(event) {
+    event.preventDefault();
+
+    if (!valid) return;
 
     setBusy(true);
-    setErr("");
+    setError("");
+
     try {
-      const payload = {
-        symbol: form.symbol.trim().toUpperCase(),
-        type: form.type,
-        op: form.op,
-        value: Number(form.value),
-      };
-
-      const res = await fetch(`${API}/api/alerts`, {
+      const response = await fetch(`${API}/api/alerts`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          symbol: form.symbol.trim().toUpperCase(),
+          type: form.type,
+          op: form.op,
+          value: Number(form.value),
+        }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.detail || "Failed to create alert");
 
-      setRules((prev) => [json, ...prev]);
-      setForm(DEFAULT);
-      await loadTriggered();
-    } catch (e) {
-      setErr(e.message);
+      const json = await response.json();
+
+      if (!response.ok) {
+        throw new Error(json.detail || "Could not create alert");
+      }
+
+      setRules((previous) => [json, ...previous]);
+
+      setForm((previous) => ({
+        ...previous,
+        value: "",
+      }));
+
+      await onCheck?.();
+    } catch (error) {
+      setError(error.message);
     } finally {
       setBusy(false);
     }
   }
 
-  async function onDelete(id) {
+  async function remove(id) {
     setBusy(true);
-    setErr("");
+    setError("");
+
     try {
-      const res = await fetch(`${API}/api/alerts/${id}`, { method: "DELETE" });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.detail || "Failed to delete alert");
-      setRules((prev) => prev.filter((r) => r.id !== id));
-      await loadTriggered();
-    } catch (e) {
-      setErr(e.message);
+      const response = await fetch(`${API}/api/alerts/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not delete alert");
+      }
+
+      setRules((previous) =>
+        previous.filter((rule) => rule.id !== id)
+      );
+
+      await onCheck?.();
+    } catch (error) {
+      setError(error.message);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="es-card">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
-        <div style={{ fontWeight: 900 }}>Alerts</div>
-        <div className="es-muted">Set Price Alerts & Monitor Volatility</div>
+    <div className="es-alert-manager">
+      <div className="es-section-heading">
+        <div>
+          <h2>Alerts</h2>
+          <p>Monitor the market on your own terms.</p>
+        </div>
+
+        <button
+          className="es-btn"
+          onClick={onCheck}
+          disabled={busy}
+        >
+          Check now
+        </button>
       </div>
 
-      {err && (
-        <div
-          style={{
-            marginTop: 12,
-            padding: 10,
-            borderRadius: 12,
-            border: "1px solid rgba(239,68,68,0.35)",
-            background: "rgba(239,68,68,0.10)",
-          }}
-        >
-          <b style={{ color: "var(--red)" }}>Error:</b> {err}
-        </div>
+      {(error || checkError) && (
+        <div className="es-error">{error || checkError}</div>
       )}
 
-      {/* --- Create alert form --- */}
-      <form onSubmit={onCreate} style={{ display: "grid", gap: 10, marginTop: 14 }}>
-        <div className="es-form-row">
-          <input
-            value={form.symbol}
-            onChange={(e) => setForm((p) => ({ ...p, symbol: e.target.value }))}
-            placeholder="BTC"
-            className="es-input"
-            aria-label="Symbol"
-          />
+      <form className="es-alert-builder" onSubmit={create}>
+        <h3>Create alert</h3>
 
-          <select
-            value={form.type}
-            onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
-            className="es-select"
-            aria-label="Trigger type"
-          >
-            <option value="pct24">24h % change</option>
-            <option value="price">Price (USD)</option>
-          </select>
+        <div className="es-alert-fields">
+          <label className="es-filter">
+            <span>Asset</span>
+            <input
+              className="es-input"
+              placeholder="e.g. BTC"
+              value={form.symbol}
+              onChange={(event) =>
+                update("symbol", event.target.value.toUpperCase())
+              }
+            />
+          </label>
 
-          <select
-            value={form.op}
-            onChange={(e) => setForm((p) => ({ ...p, op: e.target.value }))}
-            className="es-select"
-            aria-label="Direction"
-          >
-            <option value=">">Above</option>
-            <option value="<">Below</option>
-          </select>
+          <label className="es-filter">
+            <span>Metric</span>
+            <select
+              className="es-select"
+              value={form.type}
+              onChange={(event) => update("type", event.target.value)}
+            >
+              {METRICS.map((metric) => (
+                <option
+                  key={metric.id}
+                  value={metric.id}
+                  disabled={!metric.enabled}
+                >
+                  {metric.label}
+                  {!metric.enabled ? " (coming soon)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
 
-          <input
-            type="number"
-            step="0.01"
-            value={form.value}
-            onChange={(e) => setForm((p) => ({ ...p, value: e.target.value }))}
-            className="es-input"
-            aria-label="Threshold"
-            placeholder={form.type === "pct24" ? "5 (%)" : "2500 (USD)"}
-          />
+          <label className="es-filter">
+            <span>Condition</span>
+            <select
+              className="es-select"
+              value={form.op}
+              onChange={(event) => update("op", event.target.value)}
+            >
+              <option value=">">Above</option>
+              <option value="<">Below</option>
+            </select>
+          </label>
+
+          <label className="es-filter">
+            <span>Threshold {metric?.unit && `(${metric.unit})`}</span>
+            <input
+              type="number"
+              step="any"
+              className="es-input"
+              placeholder="Enter value"
+              value={form.value}
+              onChange={(event) => update("value", event.target.value)}
+            />
+          </label>
         </div>
 
-        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          <button className="es-btn" disabled={!formValid || busy} type="submit">
-            Add alert
-          </button>
-
-          <button
-            className="es-btn"
-            type="button"
-            onClick={() => loadTriggered().catch(() => {})}
-            disabled={busy}
-            style={{ opacity: 0.9 }}
-          >
-            Check now
-          </button>
-
-          <div className="es-muted" style={{ marginLeft: "auto" }}>
-            Example: <b>ETH</b> Price <b>Below</b> <b>$2500</b>
-          </div>
-        </div>
+        <button
+          type="submit"
+          className="es-btn es-btn-primary"
+          disabled={!valid || busy}
+        >
+          + Save alert
+        </button>
       </form>
 
-      {/* --- Rules + Triggered --- */}
-      <div style={{ display: "grid", gap: 16, marginTop: 16 }}>
-        {/* Rules */}
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-            <div style={{ fontWeight: 850 }}>Rules</div>
-            <div className="es-muted">{rules.length ? `${rules.length} saved` : "none yet"}</div>
+      <section className="es-alert-section">
+        <div className="es-section-heading">
+          <h3>Saved alerts</h3>
+          <span className="es-muted">{rules.length} rules</span>
+        </div>
+
+        {loading ? (
+          <p className="es-muted">Loading alerts…</p>
+        ) : !rules.length ? (
+          <div className="es-empty">
+            No saved alerts. Create your first alert above.
           </div>
+        ) : (
+          <div className="es-alert-list">
+            {rules.map((rule) => {
+              const active = triggered.some(
+                (alert) =>
+                  alert.id != null &&
+                  String(alert.id) === String(rule.id)
+              );
 
-          {rules.length === 0 ? (
-            <div className="es-muted">No alerts yet — add one above.</div>
-          ) : (
-            <div style={{ display: "grid", gap: 10 }}>
-              {rules.map((r) => (
-                <div
-                  key={r.id}
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: 12,
-                    padding: 12,
-                    borderRadius: 14,
-                    border: "1px solid var(--border)",
-                    background: "rgba(255,255,255,0.03)",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                    <span style={{ fontWeight: 900 }}>{r.symbol}</span>
+              return (
+                <div className="es-alert-row" key={rule.id}>
+                  <div>
+                    <strong>{rule.symbol}</strong>
 
-                    <span className={`es-pill ${r.type === "price" ? "blue" : "amber"}`}>
-                      {typeLabel(r.type)}
-                    </span>
-
-                    <span className={`es-pill ${pillClassForRule(r)}`}>
-                      {opLabel(r.op)}
-                    </span>
-
-                    <span style={{ fontWeight: 800 }}>{formatThreshold(r)}</span>
+                    <div className="es-alert-description">
+                      {metricLabel(rule.type)}{" "}
+                      {rule.op === ">" ? "above" : "below"}{" "}
+                      {formatThreshold(rule)}
+                    </div>
                   </div>
 
-                  <button className="es-btn es-btn-danger" onClick={() => onDelete(r.id)} disabled={busy}>
+                  <span className="es-muted">
+                    {active ? "Triggered" : "Saved"}
+                  </span>
+
+                  <button
+                    className="es-btn"
+                    disabled={busy}
+                    onClick={() => remove(rule.id)}
+                  >
                     Delete
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Triggered */}
-        <div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-            <div style={{ fontWeight: 850 }}>Triggered</div>
-            <div className="es-muted">{triggered.length ? `${triggered.length} active` : "quiet"}</div>
+              );
+            })}
           </div>
+        )}
+      </section>
 
-          {triggered.length === 0 ? (
-            <div className="es-muted">No alerts triggered right now.</div>
-          ) : (
-            <div style={{ display: "grid", gap: 10 }}>
-              {triggered.map((t, idx) => {
-                const up = t?.op === ">";
-                const tone = up ? "green" : "red";
-                return (
-                  <div
-                    key={`${t.id || idx}-${t.time}`}
-                    style={{
-                      padding: 12,
-                      borderRadius: 14,
-                      border: "1px solid var(--border)",
-                      background: "rgba(255,255,255,0.03)",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: 12,
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                      <span className={`es-pill ${tone}`}>{t.time}</span>
-                      <span style={{ fontWeight: 900 }}>{t.symbol}</span>
-                      <span className={`es-pill ${t.type === "price" ? "blue" : "amber"}`}>
-                        {typeLabel(t.type)}
-                      </span>
-                      <span className="es-muted">{t.message}</span>
-                    </div>
-                    <span className={`es-pill ${tone}`}>{up ? "Up" : "Down"}</span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+      <section className="es-alert-section">
+        <div className="es-section-heading">
+          <h3>Triggered alerts</h3>
+          <span className="es-muted">
+            {triggered.length} active
+          </span>
         </div>
-      </div>
+
+        {!triggered.length ? (
+          <div className="es-empty">
+            No alert conditions currently met.
+          </div>
+        ) : (
+          triggered.map((alert, index) => (
+            <div
+              className="es-alert-row"
+              key={`${alert.id}-${index}`}
+            >
+              <div>
+                <strong>{alert.symbol}</strong>
+                <div className="es-alert-description">
+                  {alert.message}
+                </div>
+              </div>
+
+              <span className="es-muted">{alert.time}</span>
+            </div>
+          ))
+        )}
+      </section>
     </div>
   );
 }

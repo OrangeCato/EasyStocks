@@ -1,6 +1,71 @@
-.DS_Store
-Projects/HistoricalData/
-venv/
+
+# =========================================
+# Environment variables and secrets
+# =========================================
+
+.env
+.env.*
+!.env.example
 var.env
-backend/.env
-node_modules
+
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# =========================================
+# Python
+# =========================================
+
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# =========================================
+# Frontend / Node.js
+# =========================================
+
+node_modules/
+dist/
+.vite/
+coverage/
+
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# =========================================
+# Local storage and personal data
+# =========================================
+
+alerts.json
+*.db
+*.sqlite
+*.sqlite3
+
+Projects/HistoricalData/
+
+# =========================================
+# Logs and temporary files
+# =========================================
+
+*.log
+*.tmp
+*.bak
+
+# =========================================
+# Operating system and IDE
+# =========================================
+
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+!frontend/.env.production
