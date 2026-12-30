@@ -1,5 +1,7 @@
 
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useState,
@@ -8,16 +10,18 @@ import {
 import "./app.css";
 
 import Navigation from "./components/Navigation";
-import ResearchAgent from "./components/ResearchAgent";
-import MarketExplorer from "./components/MarketExplorer";
 import MarketOverview from "./components/MarketOverview";
-import InvestmentSandbox from "./components/InvestmentSandbox";
 import TopNotice from "./components/TopNotice";
 
 import { apiGet } from "./lib/api";
 
+const ResearchAgent = lazy(() => import("./components/ResearchAgent"));
+const MarketExplorer = lazy(() => import("./components/MarketExplorer"));
+const InvestmentSandbox = lazy(() => import("./components/InvestmentSandbox"));
+
 export default function App() {
   const [tab, setTab] = useState("overview");
+  const [visited, setVisited] = useState(() => new Set());
   const [agentOpen, setAgentOpen] = useState(false);
 
   const [globalData, setGlobalData] = useState(null);
@@ -54,6 +58,7 @@ export default function App() {
 
   function askAgent(prompt) {
     setResearchPrompt(prompt);
+    setVisited((previous) => new Set(previous).add("research"));
     setAgentOpen(true);
   }
 
@@ -62,6 +67,7 @@ export default function App() {
   }, []);
 
   function changeTab(nextTab) {
+    setVisited((previous) => new Set(previous).add(nextTab));
     setTab(nextTab);
 
     if (nextTab === "research") {
@@ -118,17 +124,25 @@ export default function App() {
             </section>
 
             <section hidden={tab !== "explore"}>
-              <MarketExplorer
-                active={tab === "explore"}
-                onResearch={askAgent}
-              />
+              {visited.has("explore") && (
+                <Suspense fallback={<p>Loading…</p>}>
+                  <MarketExplorer
+                    active={tab === "explore"}
+                    onResearch={askAgent}
+                  />
+                </Suspense>
+              )}
             </section>
 
             <section hidden={tab !== "sandbox"}>
-              <InvestmentSandbox
-                active={tab === "sandbox"}
-                onResearch={askAgent}
-              />
+              {visited.has("sandbox") && (
+                <Suspense fallback={<p>Loading…</p>}>
+                  <InvestmentSandbox
+                    active={tab === "sandbox"}
+                    onResearch={askAgent}
+                  />
+                </Suspense>
+              )}
             </section>
           </div>
 
@@ -162,10 +176,14 @@ export default function App() {
               </div>
             )}
 
-            <ResearchAgent
-              initialPrompt={researchPrompt}
-              onPromptConsumed={clearResearchPrompt}
-            />
+            {(agentOpen || researchPrompt || fullResearch || visited.has("research")) && (
+              <Suspense fallback={<p>Loading assistant…</p>}>
+                <ResearchAgent
+                  initialPrompt={researchPrompt}
+                  onPromptConsumed={clearResearchPrompt}
+                />
+              </Suspense>
+            )}
           </aside>
         </div>
       </main>
@@ -174,9 +192,10 @@ export default function App() {
         <button
           className="es-floating-assistant"
           aria-expanded={agentOpen}
-          onClick={() =>
-            setAgentOpen((previous) => !previous)
-          }
+          onClick={() => {
+            setVisited((previous) => new Set(previous).add("research"));
+            setAgentOpen((previous) => !previous);
+          }}
         >
           {agentOpen
             ? "Close assistant"
