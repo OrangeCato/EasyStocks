@@ -949,7 +949,11 @@ export default function InvestmentSandbox({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!active || coins.length) return;
+    if (!active) return;
+    if (coins.length) {
+      setLoading(false);
+      return;
+    }
 
     const controller = new AbortController();
 
