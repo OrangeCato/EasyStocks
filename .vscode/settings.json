@@ -1,5 +1,0 @@
-{
-    "python.analysis.extraPaths": [
-        "./projects/Predictions/Pull_data"
-    ]
-}
