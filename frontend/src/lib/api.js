@@ -1,7 +1,7 @@
 const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
-export async function apiGet(path) {
-  const res = await fetch(`${API_BASE}${path}`);
+export async function apiGet(path, signal) {
+  const res = await fetch(`${API_BASE}${path}`, { signal });
 
   // try to parse JSON either way
   const text = await res.text();

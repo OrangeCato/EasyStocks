@@ -1,8 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
-
-const API =
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+import { useMemo, useState } from "react";
 
 const PERIODS = [
   ["24h", "24 hours"],
@@ -940,57 +937,14 @@ function MarketCapCalculator({ coins, onResearch }) {
 /* Main Sandbox */
 
 export default function InvestmentSandbox({
-  active = true,
+  market,
   onResearch,
 }) {
-  const [coins, setCoins] = useState([]);
+  const coins = useMemo(
+    () => (market?.listings ?? []).map(normalizeCoin),
+    [market]
+  );
   const [tab, setTab] = useState("portfolio");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!active) return;
-    if (coins.length) {
-      setLoading(false);
-      return;
-    }
-
-    const controller = new AbortController();
-
-    async function load() {
-      try {
-        const response = await fetch(
-          `${API}/api/listings?limit=200`,
-          { signal: controller.signal }
-        );
-
-        const json = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            json.detail || "Could not load cryptocurrencies."
-          );
-        }
-
-        setCoins((json.data || []).map(normalizeCoin));
-        setError("");
-      } catch (error) {
-        if (error.name !== "AbortError") {
-          setError(error.message);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    }
-
-    setLoading(true);
-    load();
-
-    return () => controller.abort();
-  }, [active, coins.length]);
-
   return (
     <div className="es-sandbox">
       <div className="es-sandbox-intro">
@@ -1022,9 +976,8 @@ export default function InvestmentSandbox({
         </button>
       </div>
 
-      {error && <div className="es-error">{error}</div>}
 
-      {loading && !coins.length && (
+      {!market && (
         <div className="es-empty">
           Loading market data…
         </div>

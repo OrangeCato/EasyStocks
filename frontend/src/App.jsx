@@ -3,7 +3,6 @@ import {
   lazy,
   Suspense,
   useCallback,
-  useEffect,
   useState,
 } from "react";
 
@@ -13,7 +12,7 @@ import Navigation from "./components/Navigation";
 import MarketOverview from "./components/MarketOverview";
 import TopNotice from "./components/TopNotice";
 
-import { apiGet } from "./lib/api";
+import { useMarket } from "./lib/useMarket";
 
 const ResearchAgent = lazy(() => import("./components/ResearchAgent"));
 const MarketExplorer = lazy(() => import("./components/MarketExplorer"));
@@ -24,37 +23,9 @@ export default function App() {
   const [visited, setVisited] = useState(() => new Set());
   const [agentOpen, setAgentOpen] = useState(false);
 
-  const [globalData, setGlobalData] = useState(null);
-  const [globalError, setGlobalError] = useState("");
-
+  const { market, status } = useMarket();
   const [researchPrompt, setResearchPrompt] = useState("");
   const [noticeVisible, setNoticeVisible] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-
-    async function load() {
-      try {
-        const data = await apiGet("/api/global");
-
-        if (alive) {
-          setGlobalData(data);
-          setGlobalError("");
-        }
-      } catch (error) {
-        if (alive) setGlobalError(error.message);
-      }
-    }
-
-    load();
-
-    const interval = setInterval(load, 300_000);
-
-    return () => {
-      alive = false;
-      clearInterval(interval);
-    };
-  }, []);
 
   function askAgent(prompt) {
     setResearchPrompt(prompt);
@@ -100,10 +71,12 @@ export default function App() {
           onChange={changeTab}
         />
 
-        {globalError && tab === "overview" && (
-          <div className="es-error" role="alert">
-            Market data unavailable: {globalError}
-          </div>
+        {!fullResearch && (
+          <p className="es-muted" role="status">
+            {market && `Market data as of ${new Date(market.timestamp).toLocaleString()}. `}
+            {status === "refreshing" && "Checking for updates…"}
+            {status === "unavailable" && "Live data unavailable. Retrying shortly."}
+          </p>
         )}
 
         <div
@@ -117,8 +90,7 @@ export default function App() {
           >
             <section hidden={tab !== "overview"}>
               <MarketOverview
-                active={tab === "overview"}
-                globalData={globalData}
+                market={market}
                 onResearch={askAgent}
               />
             </section>
@@ -127,6 +99,7 @@ export default function App() {
               {visited.has("explore") && (
                 <Suspense fallback={<p>Loading…</p>}>
                   <MarketExplorer
+                    market={market}
                     active={tab === "explore"}
                     onResearch={askAgent}
                   />
@@ -138,7 +111,7 @@ export default function App() {
               {visited.has("sandbox") && (
                 <Suspense fallback={<p>Loading…</p>}>
                   <InvestmentSandbox
-                    active={tab === "sandbox"}
+                    market={market}
                     onResearch={askAgent}
                   />
                 </Suspense>

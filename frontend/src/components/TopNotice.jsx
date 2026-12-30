@@ -47,8 +47,7 @@ export default function TopNotice({ onVisibilityChange }) {
         }}
       >
         <div>
-          <b>Note:</b> This demo runs on free-tier cloud infrastructure. If inactive,
-          the server may take ~20–40 seconds to wake.
+          <b>Note:</b> Live updates and AI research may take up to a minute to start after inactivity.
         </div>
 
         <button

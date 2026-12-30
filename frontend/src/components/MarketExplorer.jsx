@@ -285,11 +285,15 @@ function Pagination({
 // -----------------------------------------
 
 export default function MarketExplorer({
+  market,
   active = true,
   onResearch,
   onCreateAlert,
 }) {
-  const [coins, setCoins] = useState([]);
+  const coins = useMemo(
+    () => (market?.listings ?? []).map(normalizeCoin),
+    [market]
+  );
   const [metadata, setMetadata] = useState({});
 
   const [query, setQuery] = useState("");
@@ -304,53 +308,6 @@ export default function MarketExplorer({
   const [pageSize, setPageSize] = useState(10);
 
   const [selectedId, setSelectedId] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  // Load market data.
-
-  useEffect(() => {
-    if (!active) return;
-
-    let alive = true;
-
-    async function load() {
-      try {
-        const response = await fetch(
-          `${API}/api/listings?limit=200`
-        );
-
-        const json = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            json.detail || "Could not load market"
-          );
-        }
-
-        if (alive) {
-          setCoins(
-            (json.data || []).map(normalizeCoin)
-          );
-          setError("");
-        }
-      } catch (error) {
-        if (alive) setError(error.message);
-      } finally {
-        if (alive) setLoading(false);
-      }
-    }
-
-    load();
-
-    const interval = setInterval(load, 300_000);
-
-    return () => {
-      alive = false;
-      clearInterval(interval);
-    };
-  }, [active]);
-
   const enrichedCoins = useMemo(() => {
     return coins.map((coin) => ({
       ...coin,
@@ -754,17 +711,13 @@ export default function MarketExplorer({
           </div>
         )}
 
-        {error && (
-          <div className="es-error">{error}</div>
-        )}
-
-        {loading && !coins.length && (
+        {!market && (
           <div className="es-empty">
             Loading cryptocurrency projects…
           </div>
         )}
 
-        {!loading && !filtered.length && !error && (
+        {market && !filtered.length && (
           <div className="es-discovery-empty">
             <h3>No matching projects</h3>
 

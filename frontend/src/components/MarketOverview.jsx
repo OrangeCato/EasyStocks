@@ -1,8 +1,5 @@
 
-import { useEffect, useMemo, useState } from "react";
-
-const API =
-  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+import { useMemo, useState } from "react";
 
 const SECTORS = [
   { name: "AI & Big Data", tags: ["ai-big-data"] },
@@ -500,56 +497,15 @@ function MarketHeatmap({ coins, onResearch }) {
 // -----------------------------------------
 
 export default function MarketOverview({
-  active = true,
-  globalData,
+  market,
   onResearch,
 }) {
-  const [coins, setCoins] = useState([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [updated, setUpdated] = useState(null);
-
-  useEffect(() => {
-    if (!active) return;
-
-    let alive = true;
-
-    async function load() {
-      try {
-        const response = await fetch(
-          `${API}/api/listings?limit=200`
-        );
-
-        const json = await response.json();
-
-        if (!response.ok) {
-          throw new Error(
-            json.detail || "Could not load market data"
-          );
-        }
-
-        if (!alive) return;
-
-        setCoins((json.data || []).map(normalizeCoin));
-        setUpdated(new Date());
-        setError("");
-      } catch (error) {
-        if (alive) setError(error.message);
-      } finally {
-        if (alive) setLoading(false);
-      }
-    }
-
-    load();
-
-    const interval = setInterval(load, 300_000);
-
-    return () => {
-      alive = false;
-      clearInterval(interval);
-    };
-  }, [active]);
-
+  const coins = useMemo(
+    () => (market?.listings ?? []).map(normalizeCoin),
+    [market]
+  );
+  const globalData = market?.global;
+  const loading = !market;
   const totalCap = globalData?.total_market_cap;
   const totalVolume = globalData?.total_volume_24h;
 
@@ -571,14 +527,7 @@ export default function MarketOverview({
           <h2>Market Overview</h2>
         </div>
 
-        <span className="es-muted">
-          {updated
-            ? `Updated ${updated.toLocaleTimeString()}`
-            : ""}
-        </span>
       </div>
-
-      {error && <div className="es-error">{error}</div>}
 
       <DashboardCard
         title="Market capitalization"
